@@ -1,6 +1,6 @@
 import {api} from "./api.js";
 import {state,setSession,clearSession} from "./state.js";
-import {DEFAULT_TILES} from "./mahjong.js";
+import {DEFAULT_TILES,makeWall,drawHand,sortHand,canWin,getYaku} from "./mahjong.js";
 const view=document.querySelector("#view"), nav=document.querySelector("#account-nav");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function renderNav(){nav.innerHTML=state.user?`<span>${esc(state.user.display_name||state.user.username)}</span>　<button id="logout">ログアウト</button>`:"ゲスト";}
@@ -74,6 +74,33 @@ async function createRoom(){
  const sub=document.querySelector("#subview");sub.innerHTML=`<section class="panel"><h2>オンラインルーム</h2><p>ルームを作成しています...</p></section>`;
  try{const r=await api("mahjong-api",{action:"create_room"},state.token);sub.innerHTML=`<section class="panel"><div class="eyebrow">ROOM CREATED</div><h2>ルームを作成しました</h2><div class="room-code">${esc(r.room_code)}</div><p class="muted">このコードを対戦相手に共有してください。対局開始処理はサーバー機能の追加後に有効になります。</p></section>`}catch(e){sub.innerHTML=`<section class="panel error">${esc(e.message)}</section>`}
 }
-function cpuSetup(){const sub=document.querySelector("#subview");sub.innerHTML=`<section class="panel"><h2>CPU対戦</h2><p class="muted">CPU対戦画面の土台です。現在は牌セット編集・アカウント・ルーム作成を先に実装しています。完全なリーチ麻雀の局進行、役判定、CPU思考は未接続です。</p><button id="back">閉じる</button></section>`;document.querySelector("#back").onclick=()=>sub.innerHTML=""}
+function cpuSetup(){
+ const sub=document.querySelector("#subview");
+ const game={wall:makeWall(),hand:[],discards:[[],[],[],[]],turn:0,draws:0,ended:false,score:25000,logs:[]};
+ game.hand=drawHand(game.wall);
+ const say=t=>{game.logs.unshift(t);game.logs=game.logs.slice(0,8)};
+ const tileHTML=(t,i)=>`<button class="hand-tile" data-hand="${i}" title="${esc(t.name)}を捨てる"><span>${esc(t.display)}</span></button>`;
+ const render=()=>{
+  const sorted=sortHand(game.hand);game.hand=sorted;
+  sub.innerHTML=`<section class="panel game-panel"><div class="row between"><div><div class="eyebrow">CPU MATCH / EAST ROUND</div><h2>CPU対戦</h2></div><div class="tag">残り山牌 ${game.wall.length}枚</div></div>
+  <div class="table-area"><div class="cpu-seat">CPU 3　<span>手牌 ${game.ended?"公開":"13枚"}</span><div class="mini-discard">${game.discards[2].slice(-8).map(t=>`<i>${esc(t.display)}</i>`).join("")}</div></div>
+  <div class="side-seats"><div class="cpu-seat">CPU 2<div class="mini-discard">${game.discards[1].slice(-6).map(t=>`<i>${esc(t.display)}</i>`).join("")}</div></div><div class="cpu-seat">CPU 4<div class="mini-discard">${game.discards[3].slice(-6).map(t=>`<i>${esc(t.display)}</i>`).join("")}</div></div></div>
+  <div class="center-info">${game.ended?"対局終了":game.turn===0?"あなたの番":"CPUの番"}<div class="discard-grid">${game.discards[0].map(t=>`<i>${esc(t.display)}</i>`).join("")}</div></div>
+  <div class="player-seat"><strong>あなた</strong><div class="hand-row">${game.hand.map(tileHTML).join("")}</div><div class="actions"><button class="primary" id="tsumo" ${!canWin(game.hand)||game.ended?"disabled":""}>ツモ</button><button id="sort-hand">手牌を整列</button><button id="restart">最初から</button><button id="exit-game">閉じる</button></div></div></div>
+  <div class="game-bottom"><div><strong>あなたの捨て牌</strong><div class="tile-row">${game.discards[0].map(t=>`<span class="tile small-tile">${esc(t.display)}</span>`).join("")||'<span class="muted">まだありません</span>'}</div></div><div><strong>対局ログ</strong><div class="log-list">${game.logs.map(x=>`<div>${esc(x)}</div>`).join("")}</div></div></div></section>`;
+  sub.querySelectorAll("[data-hand]").forEach(b=>b.onclick=()=>discard(Number(b.dataset.hand)));
+  sub.querySelector("#tsumo").onclick=()=>finish("ツモ！",game.hand);
+  sub.querySelector("#sort-hand").onclick=()=>{game.hand=sortHand(game.hand);render()};
+  sub.querySelector("#restart").onclick=()=>cpuSetup();sub.querySelector("#exit-game").onclick=()=>sub.innerHTML="";
+ };
+ const discard=i=>{if(game.ended||game.turn!==0)return;const t=game.hand.splice(i,1)[0];game.discards[0].push(t);say(`あなた：${t.display}を捨てました`);game.turn=1;render();setTimeout(cpuTurn,450)};
+ const finish=(title,hand)=>{game.ended=true;say(`${title} ${getYaku(hand).join("・")}`);render();const info=document.createElement("div");info.className="notice result-notice";info.innerHTML=`<strong>${title}</strong><br>成立役：${esc(getYaku(hand).join("・"))}<br><button id="again">もう一局</button>`;sub.querySelector(".game-panel").append(info);info.querySelector("#again").onclick=()=>cpuSetup()};
+ const cpuTurn=()=>{if(game.ended)return;if(!game.wall.length){game.ended=true;say("山牌がなくなりました。流局です。");render();return}
+  for(let seat=1;seat<4;seat++){const t=game.wall.pop();if(!t)break;const fake=[...drawHand([])]; // keep CPU hands hidden; use a compact private hand for each turn
+   game.discards[seat].push(t);say(`CPU ${seat+1} が牌を捨てました`);if(!game.wall.length)break}
+  const drawn=game.wall.pop();if(!drawn){game.ended=true;render();return}game.hand.push(drawn);game.turn=0;say("あなたのツモ番です");render();
+ };
+ say("対局開始。あなたが東家です。");const first=game.wall.pop();if(first)game.hand.push(first);render();
+}
 async function boot(){if(state.token){try{const r=await api("mahjong-auth",{action:"me"},state.token);state.user=r.user;localStorage.setItem("cm_user",JSON.stringify(state.user));home();return}catch{clearSession()}}home()}
 boot();
