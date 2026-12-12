@@ -1,0 +1,79 @@
+import {api} from "./api.js";
+import {state,setSession,clearSession} from "./state.js";
+import {DEFAULT_TILES} from "./mahjong.js";
+const view=document.querySelector("#view"), nav=document.querySelector("#account-nav");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function renderNav(){nav.innerHTML=state.user?`<span>${esc(state.user.display_name||state.user.username)}</span>　<button id="logout">ログアウト</button>`:"ゲスト";}
+function shell(){renderNav();document.querySelector("#logout")?.addEventListener("click",logout)}
+async function logout(){try{await api("mahjong-auth",{action:"logout" },state.token)}catch{}clearSession();home()}
+function setMessage(el,msg){el.textContent=msg;el.className="error"}
+function authPage(mode="login"){
+ shell(); const signup=mode==="signup";
+ view.innerHTML=`<div class="grid"><section class="panel"><div class="eyebrow">WELCOME TO THE TABLE</div><h1>${signup?"アカウント作成":"ログイン"}</h1><p class="muted">ユーザーIDとパスワードでカスタム麻雀に参加。</p><form id="auth-form" class="form">
+ <label>ユーザーID<input name="username" minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" required autocomplete="username" placeholder="mahjong_player"></label>
+ ${signup?'<label>表示名<input name="display_name" maxlength="24" required placeholder="プレイヤー名"></label>':""}
+ <label>パスワード<input name="password" type="password" minlength="8" required autocomplete="${signup?"new-password":"current-password"}"></label>
+ <button class="primary">${signup?"登録する":"ログイン"}</button><div id="msg" aria-live="polite"></div></form>
+ <div class="actions"><button id="switch">${signup?"ログインはこちら":"新規登録はこちら"}</button></div></section>
+ <section class="panel"><div class="eyebrow">CUSTOM RULES</div><h2>自分だけの麻雀を。</h2><p class="muted">牌の文字・種類・枚数、CPU対戦、オンライン対戦、作品発表と芸術点。自分のルールで遊べる麻雀サービス。</p><div class="tile-row">${["一萬","二萬","三萬","東","白","發"].map(t=>`<span class="tile">${t}</span>`).join("")}</div></section></div>`;
+ document.querySelector("#switch").onclick=()=>authPage(signup?"login":"signup");
+ document.querySelector("#auth-form").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.currentTarget),msg=document.querySelector("#msg");msg.textContent="処理中...";
+ try{const result=await api("mahjong-auth",{action:signup?"register":"login",username:f.get("username"),password:f.get("password"),display_name:f.get("display_name")});setSession(result.token,result.user);home()}catch(err){setMessage(msg,err.message)}};
+}
+function home(){
+ shell();
+ if(!state.user){authPage();return}
+ view.innerHTML=`<div class="stack"><section class="panel"><div class="eyebrow">CUSTOM MAHJONG / HOME</div><h1>こんにちは、${esc(state.user.display_name||state.user.username)} さん</h1><p class="muted">自分のルールを作って、CPUや友達と対局しよう。</p><div class="grid">
+ <article class="panel"><h2>CPU対戦</h2><p class="muted">ローカル対局の準備。CPU対戦エンジンは次段階で接続。</p><button class="primary" id="cpu">CPU対戦を準備</button></article>
+ <article class="panel"><h2>オンライン対戦</h2><p class="muted">4人ルームを作成、またはルームコードで参加。</p><button class="primary" id="create-room">ルーム作成</button></article>
+ <article class="panel"><h2>牌エディター</h2><p class="muted">牌の表示文字と枚数を編集。</p><button id="tiles">牌をカスタマイズ</button></article>
+ <article class="panel"><h2>プロフィール</h2><p class="muted">公開プロフィールを編集。</p><button id="profile">プロフィール</button></article>
+ </div></section><div id="subview"></div></div>`;
+ document.querySelector("#cpu").onclick=()=>cpuSetup();
+ document.querySelector("#tiles").onclick=()=>tileEditor();
+ document.querySelector("#profile").onclick=()=>profileEditor();
+ document.querySelector("#create-room").onclick=()=>createRoom();
+}
+function tileEditor(){
+ const sub=document.querySelector("#subview");
+ let tiles=DEFAULT_TILES.map(t=>({...t}));
+ const MAX_TYPES=64, MAX_PER_TYPE=4, MAX_TOTAL=200;
+ const render=()=>{
+  sub.innerHTML=`<section class="panel"><div class="row between"><div><h2>カスタム牌エディター</h2><p class="muted">牌の種類ごとに表示文字と枚数を自由に設定できます。既存の牌も1種類ずつ編集できます。</p></div><span class="tag">最大${MAX_TYPES}種類</span></div>
+  <div class="notice">上限：1種類につき最大${MAX_PER_TYPE}枚・牌セット全体で最大${MAX_TOTAL}枚。0枚にも設定できます。</div>
+  <div class="row between rule"><strong>牌の種類：<span id="type-count">${tiles.length}</span> / ${MAX_TYPES}</strong><strong>合計枚数：<span id="total-count">${tiles.reduce((n,t)=>n+Number(t.count||0),0)}</span> / ${MAX_TOTAL}</strong></div>
+  <div id="tile-list" class="stack rule">${tiles.map((t,i)=>`<div class="panel" style="padding:12px" data-tile-row="${i}"><div class="row between"><strong>牌 ${i+1}</strong><button type="button" class="danger" data-remove="${i}">削除</button></div><div class="grid"><label>牌の表示文字<input data-display="${i}" value="${esc(t.display)}" maxlength="8" placeholder="例：一萬 / ★ / A"></label><label>この牌の個数（0〜${MAX_PER_TYPE}）<input data-count="${i}" type="number" min="0" max="${MAX_PER_TYPE}" step="1" value="${t.count}"></label></div></div>`).join("")}</div>
+  <div class="actions"><button type="button" id="add-tile" ${tiles.length>=MAX_TYPES?'disabled':''}>＋ 牌の種類を追加</button></div>
+  <div class="rule form"><label>牌セット名<input id="tile-name" value="マイ牌セット" maxlength="40"></label><div class="actions"><button class="primary" id="save-tiles">保存</button></div><div id="tile-msg" aria-live="polite"></div></div></section>`;
+  sub.querySelectorAll('[data-display]').forEach(el=>el.addEventListener('input',()=>{tiles[Number(el.dataset.display)].display=el.value}));
+  sub.querySelectorAll('[data-count]').forEach(el=>el.addEventListener('input',()=>{tiles[Number(el.dataset.count)].count=el.value;updateTotals()}));
+  sub.querySelectorAll('[data-remove]').forEach(el=>el.addEventListener('click',()=>{tiles.splice(Number(el.dataset.remove),1);render()}));
+  sub.querySelector('#add-tile').onclick=()=>{if(tiles.length>=MAX_TYPES)return;tiles.push({id:`custom_${crypto.randomUUID()}`,name:'追加牌',display:'新牌',count:1});render()};
+  sub.querySelector('#save-tiles').onclick=save;
+ };
+ const updateTotals=()=>{const total=tiles.reduce((n,t)=>n+(Number(t.count)||0),0);sub.querySelector('#total-count').textContent=total};
+ const save=async()=>{
+  // Read the latest DOM values before validating and saving.
+  tiles=tiles.map((t,i)=>({...t,display:sub.querySelector(`[data-display="${i}"]`)?.value??t.display,count:Number(sub.querySelector(`[data-count="${i}"]`)?.value??t.count)}));
+  const total=tiles.reduce((n,t)=>n+t.count,0), msg=sub.querySelector('#tile-msg');
+  if(!tiles.length){msg.textContent='牌を1種類以上登録してください。';return}
+  if(tiles.length>MAX_TYPES){msg.textContent=`牌の種類は${MAX_TYPES}種類までです。`;return}
+  if(tiles.some(t=>!String(t.display).trim()||String(t.display).length>8||!Number.isInteger(t.count)||t.count<0||t.count>MAX_PER_TYPE)){msg.textContent=`表示文字は1〜8文字、個数は0〜${MAX_PER_TYPE}の整数にしてください。`;return}
+  if(total>MAX_TOTAL){msg.textContent=`合計枚数は${MAX_TOTAL}枚以下にしてください。`;return}
+  if(total<1){msg.textContent='牌の合計枚数を1枚以上にしてください。';return}
+  try{await api('mahjong-api',{action:'save_tiles',name:sub.querySelector('#tile-name').value,tiles},state.token);msg.className='notice';msg.textContent=`保存しました（${tiles.length}種類・合計${total}枚）。`}catch(e){msg.className='error';msg.textContent=e.message}
+ };
+ render();
+}
+function profileEditor(){
+ const sub=document.querySelector("#subview");
+ sub.innerHTML=`<section class="panel"><h2>プロフィール</h2><form id="profile-form" class="form"><label>表示名<input name="display_name" maxlength="24" value="${esc(state.user.display_name)}" required></label><label>自己紹介<textarea name="bio" maxlength="240"></textarea></label><button class="primary">保存</button><div id="profile-msg"></div></form></section>`;
+ document.querySelector("#profile-form").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.currentTarget);try{const r=await api("mahjong-api",{action:"update_profile",display_name:f.get("display_name"),bio:f.get("bio")},state.token);state.user.display_name=r.user.display_name;localStorage.setItem("cm_user",JSON.stringify(state.user));renderNav();document.querySelector("#profile-msg").textContent="保存しました。"}catch(err){document.querySelector("#profile-msg").textContent=err.message}};
+}
+async function createRoom(){
+ const sub=document.querySelector("#subview");sub.innerHTML=`<section class="panel"><h2>オンラインルーム</h2><p>ルームを作成しています...</p></section>`;
+ try{const r=await api("mahjong-api",{action:"create_room"},state.token);sub.innerHTML=`<section class="panel"><div class="eyebrow">ROOM CREATED</div><h2>ルームを作成しました</h2><div class="room-code">${esc(r.room_code)}</div><p class="muted">このコードを対戦相手に共有してください。対局開始処理はサーバー機能の追加後に有効になります。</p></section>`}catch(e){sub.innerHTML=`<section class="panel error">${esc(e.message)}</section>`}
+}
+function cpuSetup(){const sub=document.querySelector("#subview");sub.innerHTML=`<section class="panel"><h2>CPU対戦</h2><p class="muted">CPU対戦画面の土台です。現在は牌セット編集・アカウント・ルーム作成を先に実装しています。完全なリーチ麻雀の局進行、役判定、CPU思考は未接続です。</p><button id="back">閉じる</button></section>`;document.querySelector("#back").onclick=()=>sub.innerHTML=""}
+async function boot(){if(state.token){try{const r=await api("mahjong-auth",{action:"me"},state.token);state.user=r.user;localStorage.setItem("cm_user",JSON.stringify(state.user));home();return}catch{clearSession()}}home()}
+boot();
