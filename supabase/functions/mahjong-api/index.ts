@@ -40,3 +40,4 @@ Deno.serve(async req=>{
   return json({error:"Unknown action"},400);
  }catch(e){console.error(e);return json({error:"処理に失敗しました"},500)}
 });
+
