@@ -1,60 +1,14 @@
-// Custom ID/password authentication using PBKDF2 and opaque server sessions.
-// Deploy with Supabase CLI. Required secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS"};
-const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
+import { createClient } from 'npm:@supabase/supabase-js@2';
+const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type, x-session-token","Access-Control-Allow-Methods":"POST, OPTIONS"};
+const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
 const enc=new TextEncoder();
-const b64=(b:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(b)));
-async function hashPassword(password:string,salt?:Uint8Array){
- const s=salt||crypto.getRandomValues(new Uint8Array(16));
- const key=await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveBits"]);
- const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt:s,iterations:310000,hash:"SHA-256"},key,256);
- return {salt:b64(s.buffer),hash:b64(bits)};
-}
-async function digest(value:string){const b=await crypto.subtle.digest("SHA-256",enc.encode(value));return b64(b)}
-const validName=(s:string)=>/^[A-Za-z0-9_]{3,20}$/.test(s);
-Deno.serve(async req=>{
- if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
- if(req.method!=="POST")return json({error:"POST only"},405);
- try{
-  const {action,username,password,display_name}=await req.json();
-  const url=Deno.env.get("SUPABASE_URL")!,key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const db=createClient(url,key,{auth:{persistSession:false}});
-  if(action==="register"){
-   if(!validName(username||""))return json({error:"IDは英数字と_の3〜20文字にしてください"},400);
-   if(typeof password!=="string"||password.length<8||password.length>128)return json({error:"パスワードは8〜128文字にしてください"},400);
-   const {data:exists}=await db.from("mahjong_accounts").select("id").eq("username",username.toLowerCase()).maybeSingle();
-   if(exists)return json({error:"このIDは使用されています"},409);
-   const hp=await hashPassword(password);
-   const {data:account,error}=await db.from("mahjong_accounts").insert({username:username.toLowerCase(),display_name:(display_name||username).slice(0,24),password_hash:hp.hash,password_salt:hp.salt}).select("id,username,display_name").single();
-   if(error)throw error;
-   const token=crypto.randomUUID()+crypto.randomUUID();
-   await db.from("mahjong_sessions").insert({account_id:account.id,token_hash:await digest(token),expires_at:new Date(Date.now()+30*86400000).toISOString()});
-   return json({token,user:account});
-  }
-  if(action==="login"){
-   if(!validName(username||"")||typeof password!=="string")return json({error:"IDまたはパスワードが違います"},401);
-   const {data:account}=await db.from("mahjong_accounts").select("*").eq("username",username.toLowerCase()).maybeSingle();
-   if(!account)return json({error:"IDまたはパスワードが違います"},401);
-   const salt=Uint8Array.from(atob(account.password_salt),c=>c.charCodeAt(0));
-   const hp=await hashPassword(password,salt);
-   if(hp.hash!==account.password_hash)return json({error:"IDまたはパスワードが違います"},401);
-   const token=crypto.randomUUID()+crypto.randomUUID();
-   await db.from("mahjong_sessions").insert({account_id:account.id,token_hash:await digest(token),expires_at:new Date(Date.now()+30*86400000).toISOString()});
-   return json({token,user:{id:account.id,username:account.username,display_name:account.display_name}});
-  }
-  const auth=req.headers.get("Authorization")||"";
-  const token=auth.startsWith("Bearer ")?auth.slice(7):"";
-  if(action==="me"){
-   const {data:s}=await db.from("mahjong_sessions").select("account_id,expires_at").eq("token_hash",await digest(token)).maybeSingle();
-   if(!s||new Date(s.expires_at)<new Date())return json({error:"セッションが無効です"},401);
-   const {data:u}=await db.from("mahjong_accounts").select("id,username,display_name").eq("id",s.account_id).single();
-   return json({user:u});
-  }
-  if(action==="logout"){
-   if(token)await db.from("mahjong_sessions").delete().eq("token_hash",await digest(token));
-   return json({ok:true});
-  }
-  return json({error:"Unknown action"},400);
- }catch(e){console.error(e);return json({error:"サーバー内部エラー"},500)}
-});
+const hex=(b:ArrayBuffer)=>Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');
+async function derive(password:string,salt:string){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(salt),iterations:180000,hash:'SHA-256'},key,256));}
+const hashToken=async(t:string)=>hex(await crypto.subtle.digest('SHA-256',enc.encode(t)));
+const clean=(u:any)=>({id:u.id,username:u.username,display_name:u.display_name,bio:u.bio||''});
+Deno.serve(async req=>{if(req.method==='OPTIONS')return new Response('ok',{headers:cors});if(req.method!=='POST')return json({error:'Method not allowed'},405);
+ try{const url=Deno.env.get('SUPABASE_URL')!,key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;if(!url||!key)throw new Error('サーバー設定が不足しています');const db=createClient(url,key);const b=await req.json();const action=String(b.action||'');
+ if(action==='register'){const username=String(b.username||'').toLowerCase(),password=String(b.password||''),display=String(b.display_name||username).trim();if(!/^[a-z0-9_]{3,20}$/.test(username))return json({error:'ユーザーIDは英数字と_の3〜20文字です'},400);if(password.length<8||password.length>128)return json({error:'パスワードは8〜128文字にしてください'},400);if(!display||display.length>24)return json({error:'表示名は1〜24文字です'},400);const salt=crypto.randomUUID()+crypto.randomUUID();const password_hash=await derive(password,salt);const {data,error}=await db.from('mahjong_accounts').insert({username,display_name:display,password_hash,password_salt:salt}).select('id,username,display_name,bio').single();if(error)return json({error:error.code==='23505'?'このユーザーIDは使用されています':error.message},400);const token=crypto.randomUUID()+crypto.randomUUID();await db.from('mahjong_sessions').insert({account_id:data.id,token_hash:await hashToken(token),expires_at:new Date(Date.now()+30*86400000).toISOString()});return json({token,user:clean(data)});}
+ if(action==='login'){const username=String(b.username||'').toLowerCase(),password=String(b.password||'');const {data:u}=await db.from('mahjong_accounts').select('*').eq('username',username).maybeSingle();if(!u||await derive(password,u.password_salt)!==u.password_hash)return json({error:'ユーザーIDまたはパスワードが違います'},401);const token=crypto.randomUUID()+crypto.randomUUID();await db.from('mahjong_sessions').insert({account_id:u.id,token_hash:await hashToken(token),expires_at:new Date(Date.now()+30*86400000).toISOString()});return json({token,user:clean(u)});}
+ const token=String(req.headers.get('x-session-token')||b.token||'');if(!token)return json({error:'ログインしてください'},401);const {data:s}=await db.from('mahjong_sessions').select('id,account_id,expires_at').eq('token_hash',await hashToken(token)).gt('expires_at',new Date().toISOString()).maybeSingle();if(!s)return json({error:'セッションの有効期限が切れています'},401);const {data:u}=await db.from('mahjong_accounts').select('id,username,display_name,bio').eq('id',s.account_id).single();if(action==='me')return json({user:clean(u)});if(action==='logout'){await db.from('mahjong_sessions').delete().eq('id',s.id);return json({ok:true});}return json({error:'不明な操作です'},400);
+ }catch(e){return json({error:e instanceof Error?e.message:'Server error'},500)}});
