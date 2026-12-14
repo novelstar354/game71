@@ -25,7 +25,7 @@ function home(){
  if(!state.user){authPage();return}
  view.innerHTML=`<div class="stack"><section class="panel"><div class="eyebrow">CUSTOM MAHJONG / HOME</div><h1>こんにちは、${esc(state.user.display_name||state.user.username)} さん</h1><p class="muted">自分のルールを作って、CPUや友達と対局しよう。</p><div class="grid">
  <article class="panel"><h2>CPU対戦</h2><p class="muted">ローカル対局の準備。CPU対戦エンジンは次段階で接続。</p><button class="primary" id="cpu">CPU対戦を準備</button></article>
- <article class="panel"><h2>オンライン対戦</h2><p class="muted">4人ルームを作成、またはルームコードで参加。</p><button class="primary" id="create-room">ルーム作成</button></article>
+ <article class="panel"><h2>オンライン対戦</h2><p class="muted">4人ルームの作成・参加・メンバー確認。</p><button class="primary" id="create-room">オンラインロビー</button></article>
  <article class="panel"><h2>牌エディター</h2><p class="muted">牌の表示文字と枚数を編集。</p><button id="tiles">牌をカスタマイズ</button></article>
  <article class="panel"><h2>プロフィール</h2><p class="muted">公開プロフィールを編集。</p><button id="profile">プロフィール</button></article>
  </div></section><div id="subview"></div></div>`;
@@ -71,9 +71,20 @@ function profileEditor(){
  document.querySelector("#profile-form").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.currentTarget);try{const r=await api("mahjong-api",{action:"update_profile",display_name:f.get("display_name"),bio:f.get("bio")},state.token);state.user.display_name=r.user.display_name;localStorage.setItem("cm_user",JSON.stringify(state.user));renderNav();document.querySelector("#profile-msg").textContent="保存しました。"}catch(err){document.querySelector("#profile-msg").textContent=err.message}};
 }
 async function createRoom(){
- const sub=document.querySelector("#subview");sub.innerHTML=`<section class="panel"><h2>オンラインルーム</h2><p>ルームを作成しています...</p></section>`;
- try{const r=await api("mahjong-api",{action:"create_room"},state.token);sub.innerHTML=`<section class="panel"><div class="eyebrow">ROOM CREATED</div><h2>ルームを作成しました</h2><div class="room-code">${esc(r.room_code)}</div><p class="muted">このコードを対戦相手に共有してください。対局開始処理はサーバー機能の追加後に有効になります。</p></section>`}catch(e){sub.innerHTML=`<section class="panel error">${esc(e.message)}</section>`}
+ const sub=document.querySelector("#subview");
+ sub.innerHTML=`<section class="panel"><h2>オンラインロビー</h2><div class="grid"><div><h3>ルームを作成</h3><p class="muted">あなたがホストとして参加します。</p><button class="primary" id="make-room">ルーム作成</button></div><form id="join-room" class="form"><h3>ルームに参加</h3><label>6桁のルームコード<input name="room_code" maxlength="6" minlength="6" pattern="[A-Fa-f0-9]{6}" required placeholder="A1B2C3"></label><button>参加する</button></form></div><div id="room-msg" aria-live="polite"></div></section>`;
+ sub.querySelector('#make-room').onclick=async()=>{const msg=sub.querySelector('#room-msg');msg.textContent='作成中...';try{const r=await api('mahjong-api',{action:'create_room'},state.token);await showRoom(r.room_code);}catch(e){msg.textContent=e.message;}};
+ sub.querySelector('#join-room').onsubmit=async e=>{e.preventDefault();const code=new FormData(e.currentTarget).get('room_code');const msg=sub.querySelector('#room-msg');msg.textContent='参加中...';try{await api('mahjong-api',{action:'join_room',room_code:code},state.token);await showRoom(code.toUpperCase());}catch(err){msg.textContent=err.message;}};
 }
+async function showRoom(code){
+ const sub=document.querySelector('#subview');
+ const refresh=async()=>{const r=await api('mahjong-api',{action:'room_status',room_code:code},state.token);sub.innerHTML=`<section class="panel"><div class="eyebrow">ONLINE WAITING ROOM</div><h2>ルーム ${esc(code)}</h2><p class="muted">参加者 ${r.members.length}/4 ・ あなたの席：${r.seat+1}</p><div class="room-code">${esc(code)}</div><div class="stack">${[0,1,2,3].map(i=>{const m=r.members.find(x=>x.seat===i);return `<div class="row between panel"><strong>${i+1}席</strong><span>${m?esc(m.user?.display_name||m.user?.username||'参加者'):'参加待ち'}</span></div>`}).join('')}</div><div class="notice">4人そろったらホストが対局を開始できます。対局中は自分の手牌だけが表示され、手番はサーバー側で管理されます。</div><div class="actions"><button id="refresh-room">更新</button>${r.status==='waiting'&&r.host&&r.members.length===4?'<button id="start-online" class="primary">対局開始</button>':''}${r.status==='playing'?'<button id="open-online" class="primary">対局画面を開く</button>':''}<button id="leave-room" class="danger">ルームを退出</button></div></section>`;
+ sub.querySelector('#refresh-room').onclick=()=>showRoom(code);sub.querySelector('#start-online')?.addEventListener('click',async()=>{try{await api('mahjong-api',{action:'start_game',room_code:code},state.token);location.href=`./online.html?room=${encodeURIComponent(code)}`;}catch(e){sub.querySelector('.notice').textContent=e.message;}});sub.querySelector('#open-online')?.addEventListener('click',()=>location.href=`./online.html?room=${encodeURIComponent(code)}`);
+ sub.querySelector('#leave-room').onclick=async()=>{try{await api('mahjong-api',{action:'leave_room',room_code:code},state.token);createRoom();}catch(e){sub.querySelector('.notice').textContent=e.message;}};
+ };
+ try{await refresh();}catch(e){sub.innerHTML=`<section class="panel error">${esc(e.message)}</section>`;}
+}
+
 function cpuSetup(){
  const sub=document.querySelector("#subview");
  const game={wall:makeWall(),hand:[],discards:[[],[],[],[]],turn:0,draws:0,ended:false,score:25000,logs:[]};
