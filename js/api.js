@@ -5,7 +5,8 @@ export async function api(path, body={}, token=null){
     headers:{
       "Content-Type":"application/json",
       "apikey":SUPABASE_PUBLISHABLE_KEY,
-      "Authorization":`Bearer ${token || SUPABASE_PUBLISHABLE_KEY}`
+      "Authorization":`Bearer ${SUPABASE_PUBLISHABLE_KEY}` ,
+      "x-session-token": token || ""
     },
     body:JSON.stringify(body)
   });
