@@ -1,43 +1,21 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type","Access-Control-Allow-Methods":"POST, OPTIONS"};
-const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{...cors,"Content-Type":"application/json"}});
-const enc=new TextEncoder();
-async function digest(v:string){return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(v)))))}
-Deno.serve(async req=>{
- if(req.method==="OPTIONS")return new Response("ok",{headers:cors});
- try{
-  const url=Deno.env.get("SUPABASE_URL")!,key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const db=createClient(url,key,{auth:{persistSession:false}});
-  const token=(req.headers.get("Authorization")||"").replace(/^Bearer\s+/,"");
-  const {data:s}=await db.from("mahjong_sessions").select("account_id,expires_at").eq("token_hash",await digest(token)).maybeSingle();
-  if(!s||new Date(s.expires_at)<new Date())return json({error:"ログインしてください"},401);
-  const userId=s.account_id;
-  const body=await req.json();
-  if(body.action==="save_tiles"){
-   const tiles=body.tiles;
-   if(!Array.isArray(tiles)||tiles.length<1||tiles.length>64)return json({error:"牌は1〜64種類にしてください"},400);
-   let total=0;
-   for(const tile of tiles){
-    if(!tile||typeof tile.display!=="string"||!tile.display.trim()||tile.display.length>8)return json({error:"牌の表示文字は1〜8文字にしてください"},400);
-    if(!Number.isInteger(tile.count)||tile.count<0||tile.count>4)return json({error:"1種類あたりの個数は0〜4枚にしてください"},400);
-    total+=tile.count;
-   }
-   if(total<1||total>200)return json({error:"牌セット全体の合計は1〜200枚にしてください"},400);
-   const {data,error}=await db.from("mahjong_tiles").insert({owner_id:userId,name:String(body.name||"マイ牌セット").slice(0,40),tiles,is_public:false}).select("id").single();
-   if(error)throw error;return json({id:data.id,total,types:tiles.length});
-  }
-  if(body.action==="update_profile"){
-   const display_name=String(body.display_name||"").trim().slice(0,24);
-   if(!display_name)return json({error:"表示名を入力してください"},400);
-   const {data,error}=await db.from("mahjong_accounts").update({display_name,bio:String(body.bio||"").slice(0,240)}).eq("id",userId).select("id,username,display_name,bio").single();
-   if(error)throw error;return json({user:data});
-  }
-  if(body.action==="create_room"){
-   const code=crypto.randomUUID().replaceAll("-","").slice(0,6).toUpperCase();
-   const {data,error}=await db.from("mahjong_rooms").insert({room_code:code,host_id:userId,status:"waiting"}).select("room_code,id").single();
-   if(error)throw error;return json(data);
-  }
-  return json({error:"Unknown action"},400);
- }catch(e){console.error(e);return json({error:"処理に失敗しました"},500)}
-});
-
+import { createClient } from 'npm:@supabase/supabase-js@2';
+const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, x-client-info, apikey, content-type, x-session-token","Access-Control-Allow-Methods":"POST, OPTIONS"};
+const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
+const enc=new TextEncoder();const hex=(b:ArrayBuffer)=>Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');const hash=async(t:string)=>hex(await crypto.subtle.digest('SHA-256',enc.encode(t)));
+const tiles=[...['m','p','s'].flatMap(s=>Array.from({length:9},(_,i)=>({id:`${s}${i+1}`,name:`${i+1}${s==='m'?'萬':s==='p'?'筒':'索'}`,display:`${i+1}${s==='m'?'萬':s==='p'?'筒':'索'}`,suit:s,rank:i+1,count:4}))),...['東','南','西','北','白','發','中'].map((n,i)=>({id:`z${i+1}`,name:n,display:n,suit:'z',rank:i+1,count:4}))];
+function shuffled(){const w=tiles.flatMap(t=>Array.from({length:4},(_,copy)=>({...t,copy})));for(let i=w.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[w[i],w[j]]=[w[j],w[i]];}return w;}
+Deno.serve(async req=>{if(req.method==='OPTIONS')return new Response('ok',{headers:cors});if(req.method!=='POST')return json({error:'Method not allowed'},405);
+ try{const url=Deno.env.get('SUPABASE_URL')!,key=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;if(!url||!key)throw new Error('サーバー設定が不足しています');const db=createClient(url,key);const token=req.headers.get('x-session-token')||'';if(!token)return json({error:'ログインしてください'},401);const {data:s}=await db.from('mahjong_sessions').select('account_id').eq('token_hash',await hash(token)).gt('expires_at',new Date().toISOString()).maybeSingle();if(!s)return json({error:'ログイン状態を確認できません'},401);const uid=s.account_id;const {data:user}=await db.from('mahjong_accounts').select('id,username,display_name,bio').eq('id',uid).single();const b=await req.json();const a=String(b.action||'');
+ if(a==='update_profile'){const display=String(b.display_name||'').trim(),bio=String(b.bio||'').trim();if(!display||display.length>24||bio.length>240)return json({error:'表示名または自己紹介の文字数が不正です'},400);const {data,error}=await db.from('mahjong_accounts').update({display_name:display,bio}).eq('id',uid).select('id,username,display_name,bio').single();if(error)throw error;return json({user:data});}
+ if(a==='save_tiles'){const name=String(b.name||'マイ牌セット').slice(0,40),list=b.tiles;if(!Array.isArray(list)||list.length<1||list.length>64||list.some((t:any)=>!String(t.display||'').trim()||String(t.display).length>8||!Number.isInteger(Number(t.count))||Number(t.count)<0||Number(t.count)>4)||list.reduce((n:number,t:any)=>n+Number(t.count),0)>200)return json({error:'牌セットの内容が上限を超えています'},400);const {data,error}=await db.from('mahjong_tiles').insert({owner_id:uid,name,tiles:list}).select('id,name').single();if(error)throw error;return json({tile_set:data});}
+ if(a==='create_room'){let code='';for(let i=0;i<8;i++){code=Math.random().toString(16).slice(2,8).toUpperCase();const {data}=await db.from('mahjong_rooms').select('id').eq('room_code',code).maybeSingle();if(!data)break;}const {data:r,error}=await db.from('mahjong_rooms').insert({room_code:code,host_id:uid}).select('id,room_code').single();if(error)throw error;const {error:me}=await db.from('mahjong_room_members').insert({room_id:r.id,account_id:uid,seat:0});if(me)throw me;return json({room_code:r.room_code});}
+ if(a==='join_room'){const code=String(b.room_code||'').toUpperCase();const {data:r}=await db.from('mahjong_rooms').select('id,status').eq('room_code',code).maybeSingle();if(!r)return json({error:'ルームが見つかりません'},404);if(r.status!=='waiting')return json({error:'このルームは対局中です'},409);const {data:seat,error}=await db.rpc('mahjong_join_room',{p_room_code:code,p_account_id:uid});if(error)return json({error:error.message.includes('ROOM_FULL')?'ルームは満員です':error.message},409);return json({seat});}
+ if(a==='leave_room'){const code=String(b.room_code||'').toUpperCase();const {data:r}=await db.from('mahjong_rooms').select('id,host_id').eq('room_code',code).maybeSingle();if(!r)return json({ok:true});await db.from('mahjong_room_members').delete().eq('room_id',r.id).eq('account_id',uid);const {data:members}=await db.from('mahjong_room_members').select('account_id,seat').eq('room_id',r.id).order('seat');if(!members?.length)await db.from('mahjong_rooms').delete().eq('id',r.id);else if(r.host_id===uid)await db.from('mahjong_rooms').update({host_id:members[0].account_id}).eq('id',r.id);return json({ok:true});}
+ if(a==='room_status'){const code=String(b.room_code||'').toUpperCase();const {data:r}=await db.from('mahjong_rooms').select('id,room_code,host_id,status').eq('room_code',code).maybeSingle();if(!r)return json({error:'ルームが見つかりません'},404);const {data:members}=await db.from('mahjong_room_members').select('account_id,seat,mahjong_accounts(id,username,display_name)').eq('room_id',r.id).order('seat');const mine=members?.find((m:any)=>m.account_id===uid);if(!mine)return json({error:'このルームのメンバーではありません'},403);return json({room_code:r.room_code,status:r.status,host:r.host_id===uid,seat:mine.seat,members:(members||[]).map((m:any)=>({seat:m.seat,user:m.mahjong_accounts}))});}
+ if(a==='start_game'){const code=String(b.room_code||'').toUpperCase();const {data:r}=await db.from('mahjong_rooms').select('id,host_id,status').eq('room_code',code).maybeSingle();if(!r||r.host_id!==uid)return json({error:'ホストのみ開始できます'},403);if(r.status!=='waiting')return json({error:'このルームは開始できません'},409);const {data:members}=await db.from('mahjong_room_members').select('account_id,seat').eq('room_id',r.id).order('seat');if(!members||members.length!==4)return json({error:'4人そろってから開始してください'},409);const wall=shuffled(),hands=[[],[],[],[]];for(let n=0;n<13;n++)for(let p=0;p<4;p++)hands[p].push(wall.pop());hands[0].push(wall.pop());const state={version:1,wall,hands,discards:[[],[],[],[]],turn:0,needsDraw:false,phase:'playing',logs:['東一局開始'],scores:[25000,25000,25000,25000],startedAt:new Date().toISOString()};const {error:ge}=await db.from('mahjong_games').insert({room_id:r.id,status:'playing',game_data:state});if(ge)throw ge;const {error:re}=await db.from('mahjong_rooms').update({status:'playing'}).eq('id',r.id);if(re)throw re;return json({ok:true});}
+ if(a==='game_state'){const code=String(b.room_code||'').toUpperCase();const {data:r}=await db.from('mahjong_rooms').select('id,status').eq('room_code',code).maybeSingle();if(!r)return json({error:'ルームが見つかりません'},404);const {data:m}=await db.from('mahjong_room_members').select('seat').eq('room_id',r.id).eq('account_id',uid).maybeSingle();if(!m)return json({error:'参加者ではありません'},403);const {data:g}=await db.from('mahjong_games').select('id,status,game_data,created_at').eq('room_id',r.id).order('created_at',{ascending:false}).limit(1).maybeSingle();if(!g)return json({status:r.status,started:false});const d=g.game_data;return json({status:r.status,started:true,game_id:g.id,phase:d.phase,turn:d.turn,needs_draw:d.needsDraw,wall_count:d.wall.length,hand:d.hands[m.seat],hand_count:d.hands.map((h:any)=>h.length),discards:d.discards,scores:d.scores,logs:d.logs,seat:m.seat,updated_at:g.created_at});}
+ if(a==='game_action'){const code=String(b.room_code||'').toUpperCase(),kind=String(b.kind||'');const {data:r}=await db.from('mahjong_rooms').select('id,status').eq('room_code',code).maybeSingle();if(!r||r.status!=='playing')return json({error:'対局中のルームではありません'},409);const {data}=await db.rpc('mahjong_apply_turn',{p_room_id:r.id,p_account_id:uid,p_kind:kind,p_tile_index:kind==='discard'?Number(b.index):null});if(data?.ok)return json({ok:true});return json({error:'操作を適用できませんでした'},409);}
+ if(a==='submit_art'){const gameId=String(b.game_id||''),groups=b.groups;if(!Array.isArray(groups)||groups.length>8||groups.some((x:any)=>String(x.tiles||'').length>300||String(x.description||'').length>500))return json({error:'作品の内容が不正です'},400);const {data:game}=await db.from('mahjong_games').select('id,room_id,status').eq('id',gameId).maybeSingle();if(!game)return json({error:'対局が見つかりません'},404);const {data:member}=await db.from('mahjong_room_members').select('account_id').eq('room_id',game.room_id).eq('account_id',uid).maybeSingle();if(!member)return json({error:'この対局の参加者ではありません'},403);const {error}=await db.from('mahjong_artworks').upsert({game_id:gameId,account_id:uid,groups,submitted:true},{onConflict:'game_id,account_id'});if(error)throw error;return json({ok:true});}
+ if(a==='vote_art'){const gameId=String(b.game_id||''),target=String(b.target_id||'');if(!target||target===uid)return json({error:'自分以外の作品に投票してください'},400);const {data:game}=await db.from('mahjong_games').select('id,room_id').eq('id',gameId).maybeSingle();if(!game)return json({error:'対局が見つかりません'},404);const {data:members}=await db.from('mahjong_room_members').select('account_id').eq('room_id',game.room_id).in('account_id',[uid,target]);if(!members||members.length!==2)return json({error:'投票者または対象者が参加者ではありません'},403);const {data:art}=await db.from('mahjong_artworks').select('id').eq('game_id',gameId).eq('account_id',target).eq('submitted',true).maybeSingle();if(!art)return json({error:'投票対象の作品が提出されていません'},409);const {error}=await db.from('mahjong_votes').insert({game_id:gameId,voter_id:uid,target_id:target});if(error)return json({error:error.code==='23505'?'投票済みです':error.message},409);return json({ok:true});}
+ return json({error:'不明な操作です'},400);
+ }catch(e){return json({error:e instanceof Error?e.message:'Server error'},500)}});
