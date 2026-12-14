@@ -29,7 +29,7 @@ function home(){
  <article class="panel"><h2>牌エディター</h2><p class="muted">牌の表示文字と枚数を編集。</p><button id="tiles">牌をカスタマイズ</button></article>
  <article class="panel"><h2>プロフィール</h2><p class="muted">公開プロフィールを編集。</p><button id="profile">プロフィール</button></article>
  </div></section><div id="subview"></div></div>`;
- document.querySelector("#cpu").onclick=()=>cpuSetup();
+ document.querySelector("#cpu").onclick=()=>{location.href="./game.html"};
  document.querySelector("#tiles").onclick=()=>tileEditor();
  document.querySelector("#profile").onclick=()=>profileEditor();
  document.querySelector("#create-room").onclick=()=>createRoom();
@@ -61,7 +61,7 @@ function tileEditor(){
   if(tiles.some(t=>!String(t.display).trim()||String(t.display).length>8||!Number.isInteger(t.count)||t.count<0||t.count>MAX_PER_TYPE)){msg.textContent=`表示文字は1〜8文字、個数は0〜${MAX_PER_TYPE}の整数にしてください。`;return}
   if(total>MAX_TOTAL){msg.textContent=`合計枚数は${MAX_TOTAL}枚以下にしてください。`;return}
   if(total<1){msg.textContent='牌の合計枚数を1枚以上にしてください。';return}
-  try{await api('mahjong-api',{action:'save_tiles',name:sub.querySelector('#tile-name').value,tiles},state.token);msg.className='notice';msg.textContent=`保存しました（${tiles.length}種類・合計${total}枚）。`}catch(e){msg.className='error';msg.textContent=e.message}
+  try{await api('mahjong-api',{action:'save_tiles',name:sub.querySelector('#tile-name').value,tiles},state.token);localStorage.setItem('cm_tiles',JSON.stringify(tiles));msg.className='notice';msg.textContent=`保存しました（${tiles.length}種類・合計${total}枚）。対局画面にも反映されます。`}catch(e){msg.className='error';msg.textContent=e.message}
  };
  render();
 }
